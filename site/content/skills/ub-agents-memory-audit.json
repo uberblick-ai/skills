@@ -1,0 +1,26 @@
+{
+  "question": "Which shared agent memories still hold?",
+  "short": "Check one Uberblick workspace's live agent memories and decide what to keep, edit, move or archive.",
+  "lede": "Shared memories take effect as soon as an agent writes them. A weekly pass finds workarounds whose gaps have closed, facts that belong in instructions or issues, and memories that need a narrower scope.",
+  "asks": [
+    "Audit this workspace's memories.",
+    "Which agent memories have gone stale?",
+    "Walk me through the weekly memory audit."
+  ],
+  "steps": [
+    "Lists every live memory in one workspace with <code>get_memories</code> and reads each with <code>get_doc</code>.",
+    "Checks the claims against current repository instructions, default-branch code and their sources, and compares overlapping memories.",
+    "Writes an HTML report and JSON record with the counts, evidence and recommended decisions. Flags any checks the connected server cannot support.",
+    "Takes one proposal at a time and applies only the maintainer's choice."
+  ],
+  "facts_title": "In the report",
+  "facts": [
+    ["Check counts", "Findings per check, with notes for partial or skipped checks."],
+    ["Proposals", "Numbered recommendations to archive, narrow, merge, move or keep a memory, with evidence and the affected UUIDs."],
+    ["Review and confirmation", "Where supported, new, changed and due memories, diffs from the reviewed snapshot, and stale confirmations."]
+  ],
+  "needs": [
+    ["Needs", "An interactive maintainer, a connected Uberblick MCP workspace, authenticated <code>gh</code> and <code>python3</code>."],
+    ["Changes", "Only approved actions. A person marks memories reviewed in the Uberblick web app."]
+  ]
+}
