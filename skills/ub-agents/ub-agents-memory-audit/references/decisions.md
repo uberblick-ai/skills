@@ -1,10 +1,17 @@
 # Maintainer decisions
 
-Before an approved write, confirm the workspace with `get_memories({})`
-and re-read each affected UUID with `get_doc({uuid: UUID})`. Ensure each
-target is still a listed, live memory. Compare title, description, scope and
-body with the reviewed evidence. Check the relevant destination too. If
-material facts changed, show the change and get a fresh decision.
+Before an approved write, confirm the workspace with `get_memories({})`.
+Re-read each target with `get_doc({uuid: UUID})` immediately before its own
+write, not once for the whole proposal. Ensure each target is still a
+listed, live memory. Compare title, description, scope and body with the
+reviewed evidence. Check the relevant destination too. If material facts
+changed, show the change and get a fresh decision.
+
+Pass a revision guard wherever the tool takes one, such as `edit_block`'s
+`rev`. `archive_doc` and `set_metadata` take none, so a peer's edit can still
+land between the re-read and the write. When asking for a decision that uses
+one of them, say it applies by UUID on a best-effort basis. Afterwards, check
+that the memory still matches what was approved and report any change.
 
 - **Archive.** If the live server offers `archive_memory`, use its advertised
   schema. Otherwise use `archive_doc({uuid: UUID})` and note the fallback in
@@ -24,7 +31,12 @@ material facts changed, show the change and get a fresh decision.
   `insert_block({uuid: UUID, after_block_id: ID, blocks: [{type: "paragraph", text: NEW}]})`.
   Omit the anchor for the first block. Preserve unrelated blocks and marks.
   Verify the survivor's approved text and scope before archiving any
-  duplicates explicitly approved for retirement. Stop and re-read on a
+  duplicates explicitly approved for retirement. In a shared workspace, the
+  survivor's update must also have reached the hub first: the write result
+  reports it synced, or `sync_status({})` reports the survivor's rooms synced
+  and caught up. Otherwise other agents could lose the duplicate before they
+  receive the merged fact. If that confirmation is unavailable, leave the
+  retirements pending and say why. Stop and re-read on a
   refusal or partial write. Record what actually applied before deciding
   whether another step is needed.
 - **Move a fact.** Draft the smallest instruction change, a GitHub issue,

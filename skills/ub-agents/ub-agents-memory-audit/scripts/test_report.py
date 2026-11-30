@@ -77,6 +77,9 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Read 1 of 2 listed live memories.", html)
         self.assertIn("Incomplete inventory.", html)
         self.assertIn("No proposals from the checks performed.", html)
+        self.assertIn("Weak scope</th><td>0</td><td>partial</td><td>Covers only the memories read.", html)
+        self.assertIn("Review state</th><td>n/a</td><td>skipped</td><td>Requires #2750.", html)
+        self.assertNotIn("<td>checked</td>", html)
 
     def test_findings_cannot_count_toward_a_skipped_check(self):
         record = audit()
@@ -105,3 +108,9 @@ class ReportTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("workspace must be a nonempty string", result.stderr)
             self.assertEqual(report_path.read_text(encoding="utf-8"), html)
+            # A lone surrogate parses as JSON but can't be encoded as UTF-8.
+            audit_path.write_text(json.dumps(record).replace("B\\u00fcro", "\\ud800"), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(report_path.read_text(encoding="utf-8"), html)
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), ["audit.html", "audit.json"])

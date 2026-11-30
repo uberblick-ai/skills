@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from collections import Counter
 from html import escape
 from pathlib import Path
@@ -141,6 +142,10 @@ def render(record):
         status = check["status"]
         count = "n/a" if status == "skipped" else counts[name]
         note = escape(check.get("note", ""))
+        if status == "checked" and inventory_incomplete:
+            # A check can't cover memories the audit never read.
+            status = "partial"
+            note = " ".join(filter(None, [note, "Covers only the memories read."]))
         parts.append(f'<tr><th scope="row">{title}</th><td>{count}</td><td>{status}</td><td>{note}</td></tr>')
     parts.append("</tbody></table><h2>Proposals</h2>")
     for proposal in proposals:
@@ -159,8 +164,12 @@ def main():
         parser.error("record must be a .json file")
     output = args.record.with_suffix(".html")
     try:
-        report = render(json.loads(args.record.read_text(encoding="utf-8")))
-        output.write_text(report, encoding="utf-8")
+        # Encode before touching the output, then replace it atomically, so a
+        # failed render keeps the previous report.
+        data = render(json.loads(args.record.read_text(encoding="utf-8"))).encode("utf-8")
+        temporary = output.with_name(f".{output.name}.tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, output)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(output)
