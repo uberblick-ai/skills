@@ -9,12 +9,13 @@
   "plugins": [
     {
       "name": "ub-agents",
-      "description": "Skills for repositories that run the ub-agents loop: the daily delivery report, a report on how the loop's flow and gates work, and unblocking stopped items.",
+      "description": "Skills for repositories that run the ub-agents loop: report deliveries, explain the flow and gates, audit shared memories, and unblock stopped items.",
       "source": "./",
       "strict": false,
       "skills": [
         "./skills/ub-agents/ub-agents-deliver-report",
         "./skills/ub-agents/ub-agents-flow",
+        "./skills/ub-agents/ub-agents-memory-audit",
         "./skills/ub-agents/ub-agents-unblock"
       ]
     },
