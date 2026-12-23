@@ -70,6 +70,22 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(ci.gh("repos/o/r/jobs"), {})
             self.assertEqual(run.call_count, 2)
 
+    def test_more_runs_than_github_lists_are_read_in_smaller_ranges(self):
+        first, last = ci.dt.date(2026, 10, 1), ci.dt.date(2026, 10, 10)
+        days = [(first + ci.dt.timedelta(days=n)).isoformat() for n in range(10)]
+        stored = [{"id": f"{day}/{n}", "day": day} for day in days for n in range(300)]
+
+        def fake(url, raw=False, *flags):
+            query = dict(p.split("=") for p in url.split("?")[1].split("&"))
+            since, until = query["created"].split("..")
+            found = [r for r in stored if since <= r["day"] <= until]
+            size, page = int(query["per_page"]), int(query.get("page", 1))
+            return {"total_count": len(found), "workflow_runs": found[:ci.RUNS_CAP][(page - 1) * size:page * size]}
+
+        with mock.patch.object(ci, "gh", side_effect=fake):
+            runs = list(ci.push_runs("o/r", "main", first, last))
+        self.assertEqual(sorted(r["id"] for r in runs), sorted(r["id"] for r in stored), "each run once, none lost")
+
     def test_skipped_workflow_keeps_commit_context_without_reading_jobs(self):
         skipped = {"id": 1, "head_sha": "abc", "head_branch": "main", "path": ".github/workflows/deploy.yml",
                    "name": "Deploy", "status": "completed", "conclusion": "skipped",
