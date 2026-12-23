@@ -144,6 +144,41 @@ class Tests(unittest.TestCase):
                 self.assertEqual(ci.count_lines(root, counter, [".", ":!scripts"]), {"code_lines": 2, "test_lines": 1},
                                  f"{counter}: a pathspec leaves a directory out")
 
+    def test_growth_counts_history_from_git(self):
+        if not any(shutil.which(c) for c in ci.COUNTERS):
+            self.skipTest("no line counter installed")
+        with tempfile.TemporaryDirectory() as root:
+            git = lambda *a, **env: subprocess.run(
+                ["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True,
+                capture_output=True, text=True, env=os.environ | env).stdout.strip()
+            git("init", "-q")
+            (Path(root) / "src").mkdir()
+            (Path(root) / "tests").mkdir()
+            for day, lines in (("2026-07-01", 0), ("2026-08-20", 10), ("2026-09-25", 40)):
+                (Path(root) / "README.md").write_text(day)
+                if lines:
+                    (Path(root) / "src/app.py").write_text("a = 1\n" * lines)
+                    (Path(root) / "tests/test_app.py").write_text("assert 1\n" * 5)
+                git("add", ".")
+                git("commit", "-qm", day, GIT_COMMITTER_DATE=f"{day}T12:00:00Z", GIT_AUTHOR_DATE=f"{day}T12:00:00Z")
+            data = {"repo": "o/r", "branch": "main", "jobs": {}, "days": [
+                {"day": "2026-10-01", "repo": "o/r", "commits": 1, "code_lines": 40, "test_lines": 5, "test_ratio": 0.12,
+                 "loc_tool": "scc", "loc_paths": "src || tests", "measured_sha": git("rev-parse", "HEAD")[:12]}]}
+            text = ci.growth(data, root)
+            self.assertIn("30 days before: 10 (+30, +300%)", text)
+            self.assertNotIn("90 days before", text, "no code under the paths yet")
+            self.assertNotIn("code", data)
+            ci.growth(data, root, history=True)
+            self.assertEqual([(c["day"], c["code_lines"]) for c in data["code"]],
+                             [("2026-08-20", 10), ("2026-08-27", 10), ("2026-09-03", 10), ("2026-09-10", 10),
+                              ("2026-09-17", 10), ("2026-09-24", 10)])
+            self.assertEqual(git("worktree", "list").count("\n"), 0, "the worktree is gone")
+            code = next(b for b in ci.records(data) if b["collection"] == "code")
+            self.assertEqual(code["upsert"][-1]["value"]["code_lines"], 40, "the measured day joins its history")
+            self.assertEqual(len(code["upsert"]), 7)
+            chart = next(c for c in (json.loads(b["text"]) for b in ci.charts(data)) if c["title"] == "Lines of code")
+            self.assertEqual(chart["collection"], "code")
+
     def test_no_counter_or_mise(self):
         with tempfile.TemporaryDirectory() as root:
             subprocess.run(["git", "init", "-q", root], check=True)
@@ -260,9 +295,10 @@ for line in sys.stdin:
         self.assertLess(types.index("chart"), types.index("heading"), "incidents sit below the charts")
         charts = [json.loads(b["text"]) for b in doc["blocks"] if b["type"] == "chart"]
         self.assertEqual([c["collection"] for c in charts], ["days", "days"])
-        data["days"][0] |= {"code_lines": 900, "test_lines": 300, "test_ratio": 0.33, "coverage_pct": 81.5}
+        data["days"][0] |= {"code_lines": 900, "test_lines": 300, "test_ratio": 0.33, "coverage_pct": 81.5,
+                              "measured_sha": "abc"}
         self.assertEqual([json.loads(b["text"])["title"] for b in ci.charts(data) if b["type"] == "chart"],
-                         ["Wall time on main", "Tests", "Test to code ratio", "Test coverage"])
+                         ["Wall time on main", "Tests", "Lines of code", "Test to code ratio", "Test coverage"])
         self.assertIn("coverage_pct", ci.schema(data)["schema"]["properties"])
         self.assertTrue(all(len(c["y"]) <= 8 for c in charts))
         self.assertLessEqual(len(doc["description"]), 300)

@@ -6,6 +6,7 @@
     "How long does CI on main take?",
     "Did CI get slower this week?",
     "What would make CI faster?",
+    "How fast is the codebase growing?",
     "Record yesterday's CI figures in the CI Health Report."
   ],
   "steps": [
@@ -37,7 +38,7 @@
     ],
     [
       "Code",
-      "test lines per code line over the main source directories, comments left out, and coverage through a mise task"
+      "lines of code over time, with a year of history from git, test lines per code line over the main source directories, comments left out, and coverage through a mise task"
     ],
     [
       "Actions",
@@ -55,7 +56,7 @@
     ],
     [
       "Optional",
-      "a local checkout for the ratio and coverage, with <code>scc</code> or <code>cloc</code> to count lines; the Uberblick MCP tools or the <code>ub</code> command, to keep the figures in a document; the Claude desktop app, to open an action's discussion."
+      "a local checkout for lines of code, the ratio and coverage, with <code>scc</code> or <code>cloc</code> to count lines; the Uberblick MCP tools or the <code>ub</code> command, to keep the figures in a document; the Claude desktop app, to open an action's discussion."
     ],
     [
       "Leaves",
