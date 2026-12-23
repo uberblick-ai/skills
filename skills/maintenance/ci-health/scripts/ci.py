@@ -166,6 +166,24 @@ def pages(path, key, version=None, **params):
         page += 1
 
 
+RUNS_CAP = 1000  # GitHub lists at most this many runs for one search, the newest, and says nothing of the rest
+
+
+def push_runs(repo, branch, first, last):
+    """Every push run on `branch` created from `first` to `last`, the days halved until each search fits RUNS_CAP."""
+    path, created = f"repos/{repo}/actions/runs", f"{first.isoformat()}..{last.isoformat()}"
+    total = gh(f"{path}?branch={branch}&event=push&created={created}&per_page=1").get("total_count", 0)
+    if total > RUNS_CAP and first < last:
+        middle = first + (last - first) // 2
+        yield from push_runs(repo, branch, first, middle)
+        yield from push_runs(repo, branch, middle + dt.timedelta(days=1), last)
+        return
+    if total > RUNS_CAP:
+        print(f"collect: {first} has {total} push runs and GitHub lists {RUNS_CAP}, so the day's oldest are missing",
+              file=sys.stderr)
+    yield from pages(path, "workflow_runs", branch=branch, event="push", created=created)
+
+
 def when(text):
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
@@ -317,8 +335,7 @@ def collect(repo, first, last, required=(), floor=None):
     info = gh(f"repos/{repo}")
     branch = info["default_branch"]
     start = max(first - dt.timedelta(days=LOOKBACK), floor or dt.date.min)
-    runs = [r for r in pages(f"repos/{repo}/actions/runs", "workflow_runs", branch=branch, event="push",
-                             created=f"{start.isoformat()}..{last.isoformat()}")
+    runs = [r for r in push_runs(repo, branch, start, last)
             if r["head_branch"] == branch and not r["path"].startswith("dynamic/")]
     def read(run):
         """A finished run's jobs and attempt conclusions; its attempt number and update time pin them for good."""
