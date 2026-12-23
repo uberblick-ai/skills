@@ -100,6 +100,16 @@ A repository whose layout the paths cannot express defines `loc`.
 one percent, so `loc_tool` records which counted; a change of counter or
 paths moves the ratio without a change in the code.
 
+`ci.py growth` puts the last measured day beside 30 and 90 days before.
+For each earlier day it takes the default branch as it stood at the end of
+that UTC day, along its first-parent line, and counts it with the counter
+and paths of the last measured day, so a new counter or other paths never
+read as growth. With `--history` it counts a point a week back from the last
+day as well, for a year or since `--since`, and keeps them for the `code`
+collection. It leaves out days before the first commit and days when the
+counted paths held no code. With a `loc` task it counts only commits that
+define the task. A year takes well under a minute on most repositories.
+
 The coverage task runs the test suite with the language's own coverage tool
 and prints the total. For example, in `mise.toml`:
 
@@ -249,6 +259,7 @@ document; with `--doc UUID` it prints the full `update_data` arguments:
 | Collection | Key | One record per |
 | --- | --- | --- |
 | `days` | `2026-10-09` | day, every field above |
+| `code` | `2026-10-09` | day with a line count: `code_lines`, `test_lines`, `sha`, `loc_tool`, `loc_paths`; each measured day, and the weekly points `growth --history` counted from git |
 | `incidents` | `2026-10-04/acme-app-189` | incident |
 | `actions` | `split-browser-e2e` | current action; `--actions` replaces the set |
 | `applied` | `split-browser-e2e` | action being applied, written by the session that discussed it or the run that found its pull request or issue |
@@ -266,10 +277,11 @@ workspace of that repository's corpus. It reads top to bottom:
 1. **Intent.** One paragraph: what is measured and why wall time, not
    execution time. One more on how to read the charts and where the data
    comes from.
-2. **Charts.** Line charts bound to `days`: total wall time (the 7-day
+2. **Charts.** Line charts bound to `days`, except lines of code, which
+   read `code` since its history starts before the first day: total wall time (the 7-day
    median and P95), the share of failed run attempts (per day and over 7
-   days, re-runs included), tests, and, once measured, the test-to-code ratio and
-   coverage. Per-job times are in the data, not drawn.
+   days, re-runs included), tests, and, once measured, lines of code (code and
+   tests, from zero), the test-to-code ratio and coverage. Per-job times are in the data, not drawn.
 3. **Recommended Actions.** Below the charts, the current top three as
    cards, each with a button to discuss it in Claude Code; one being
    applied is struck through, with its pull request or issue below.

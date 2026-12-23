@@ -3,13 +3,13 @@ name: ci-health
 description: >-
   Track CI health on a repository's main branch from GitHub Actions: the wall
   time a push waits for CI and its slow tail, the share of failed runs, the
-  test count, optionally coverage and the test-to-code ratio, the changes that
-  made CI slower or faster, and the top three actions that would cut the wait.
-  Use for "how long does CI on main take?", "did CI get slower this week?",
-  "what would make CI faster?" or "record yesterday's CI figures". Works for
-  any repository and language. Writes only to a scratch directory and, when
-  one exists, the repository's CI Health Report document. Not for fixing CI,
-  hunting flaky tests or gating merges.
+  test count, optionally lines of code over time, coverage and the test-to-code
+  ratio, the changes that made CI slower or faster, and the top three actions
+  that would cut the wait. Use for "how long does CI on main take?", "did CI
+  get slower this week?", "what would make CI faster?" or "how fast is the
+  codebase growing?". Works for any repository and language. Writes only to a
+  scratch directory and, when one exists, the repository's CI Health Report
+  document. Not for fixing CI, hunting flaky tests or gating merges.
 license: MIT
 compatibility: >-
   Requires python3 and an authenticated GitHub CLI (gh); reads GitHub only.
@@ -20,7 +20,7 @@ compatibility: >-
   the `ub` command; without either the skill prints a table.
 metadata:
   author: uberblick-ai
-  version: "1.11"
+  version: "1.12"
 ---
 
 # CI health
@@ -62,8 +62,9 @@ decide.
    "CI health" in the workspace; when the document found is about this
    repository, call it `DOC` and read with `get_data` its `incidents`, its
    `actions`, its `applied` marks and its `days`, saving the `days` as
-   `DIR/days.json`. When no such document exists,
-   ask the maintainer once whether to create it, and carry on meanwhile.
+   `DIR/days.json`, and note whether it has a `code` collection. When no such
+   document exists, ask the maintainer once whether to create it, and carry
+   on meanwhile.
 
 2. Collect:
 
@@ -143,8 +144,22 @@ decide.
    and retry. When it finds no line counter, say so in one line with the
    install command it suggests for this host, and go on without the ratio.
    Without a coverage task, mention once that adding one charts coverage
-   too; the conventions are in `references/data.md`. Skip this step without
-   a clone.
+   too; the conventions are in `references/data.md`.
+
+   Then compare the lines of code with 30 and 90 days before:
+
+   ```sh
+   python3 scripts/ci.py growth DIR/data.json --checkout PATH [--history]
+   ```
+
+   It counts the earlier days again from git with the same counter and
+   paths, and prints one line for the reply. Pass `--history` for a new
+   document and for a `DOC` without a `code` collection: it adds a point a
+   week for the year before, so the chart starts with the past instead of
+   empty. `--since DAY` reaches further back. The clone needs its history,
+   so not a shallow one. When code was moved into or out of the counted
+   paths, the count jumps without the code growing; say so in the reply.
+   Skip this step without a clone.
 
 5. Find the steps:
 
@@ -264,14 +279,14 @@ decide.
    and deletes those of dropped ones.
 
    Pass it as the arguments of `update_data`, then read the area summary
-   back with `get_data` and confirm `days`, `incidents` and `actions` are
-   valid. Storing a day again replaces it; the actions replace the stored
-   set.
+   back with `get_data` and confirm `days`, `code`, `incidents` and
+   `actions` are valid. Storing a day again replaces it; the actions replace
+   the stored set.
 
 10. With a `DOC` that existed before this run, compare its chart blocks with
     `ci.py charts DIR/data.json`: replace a chart whose JSON differs and
-    insert one that is new (the ratio or coverage measured for the first time)
-    after the last chart. When there are new incidents, read `incidents` again
+    insert one that is new (lines of code, the ratio or coverage measured for
+    the first time) after the last chart. When there are new incidents, read `incidents` again
     with `get_data`, write it to `DIR/all-incidents.json`, run `ci.py
     changelog DIR/all-incidents.json`, and replace the list items under the
     "Incidents" heading, below the charts, with its blocks. On every run,
@@ -294,6 +309,7 @@ decide.
 
     ```text
     CI on main, 7 days to 28 October: 9.7 min median (± 1.2), P95 14.1 min. 6% of runs failed. 2,431 tests, test ratio 0.82, coverage 71%.
+    Code: 48,200 lines, 3,100 more than 30 days before (+7%), 9,400 more than 90 days before (+24%).
     New incident: 27 October, 2.5 min slower, job e2e, after acme/app#412 added browser tests.
     Actions: 1. Shard the e2e job, could save about 60 min of waiting a day (new). 2. Cache the pnpm store (kept). 3. Split the lint job (already in draft acme/app#417, struck through). Dropped: retry the flaky sync test, fixed by acme/app#405.
     Measured: acme/app#398 (cache Playwright browsers) estimated 20 min a day; the days since show 1.1 min less per push, about 25 min a day.

@@ -6,6 +6,7 @@
     ci.py logs data.json --out DIR [--day DAY] [--cache DIR]  # a day's job logs, cleaned, to find the test summary line
     ci.py tests data.json --pattern REGEX... [--cache DIR]    # each day's test count from that line, added in place
     ci.py measure data.json --checkout PATH [--path SPEC]... [--every-day]  # optional: test ratio and coverage, added in place
+    ci.py growth data.json --checkout PATH [--history [--since D]]  # lines of code now against 30 and 90 days ago
     ci.py summary data.json                            # the days as a Markdown table, for a reply
     ci.py signals data.json [--days 7] > signals.json  # what the last days show, to choose the top actions
     ci.py records data.json [incidents.json] [--actions actions.json] [--applied FILE] [--doc UUID] > update.json  # update_data
@@ -656,6 +657,85 @@ def measure(data, checkout, timeout=1800, every_day=False, paths=()):
     return data
 
 
+HISTORY_DAYS = 365  # how far back `growth --history` counts by default
+HISTORY_STEP = 7  # days between its points: enough to see a trend, and a year stays about a minute
+
+
+def code_rows(data):
+    """The `code` collection: lines of code by day. The points `growth --history` counted from git, and each measured
+    day's own figures, which win on the same day."""
+    keys = ("day", "repo", "code_lines", "test_lines", "loc_tool", "loc_paths")
+    rows = {c["day"]: c for c in data.get("code", [])}
+    for d in data["days"]:
+        if "code_lines" in d and "test_lines" in d:
+            rows[d["day"]] = {k: d[k] for k in keys if k in d} | {"sha": d["measured_sha"]}
+    return [rows[day] for day in sorted(rows)]
+
+
+def growth(data, checkout, history=False, since=None, timeout=1800):
+    """Lines of code on the last measured day against 30 and 90 days before, counted again from git with the same
+    counter and paths, so a change of either never reads as growth. With `history`, also a point a week from `since`
+    (a year back by default), kept in `data["code"]` for the chart. Returns the comparison as text."""
+    now = next((d for d in reversed(data["days"]) if "code_lines" in d and "test_lines" in d), None)
+    if not now:
+        sys.exit("growth: no day has a line count; run measure first")
+    git = lambda *a: subprocess.run(["git", "-C", checkout, *a], capture_output=True, text=True)
+    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        print(f"growth: {checkout} is a shallow clone, so older days may be missing; `git fetch --unshallow` adds them",
+              file=sys.stderr)
+    last = dt.date.fromisoformat(now["day"])
+    task = now["loc_tool"] == "mise run loc"
+    counter = None if task else line_counter()
+    if not task and not counter:
+        sys.exit(f"growth: no line counter; {install_hint()}")
+    paths = now["loc_paths"].split(" || ") if now.get("loc_paths") else []
+    ago = {n: last - dt.timedelta(days=n) for n in (30, 90)}
+    weekly = set()
+    if history:
+        day, since = last - dt.timedelta(days=HISTORY_STEP), since or last - dt.timedelta(days=HISTORY_DAYS)
+        while day >= since:
+            weekly.add(day)
+            day -= dt.timedelta(days=HISTORY_STEP)
+    counted, seen = {}, {}
+    root = Path(tempfile.mkdtemp(prefix="ci-health-")) / "tree"
+    added = git("worktree", "add", "-q", "--detach", str(root), now["measured_sha"])
+    if added.returncode:
+        sys.exit(f"growth: cannot check out {now['measured_sha']} in {checkout}: {added.stderr.strip()}")
+    try:
+        for day in sorted(weekly | set(ago.values())):
+            # The default branch as it stood at the end of that UTC day, along its own line of commits.
+            sha = git("rev-list", "-1", "--first-parent", f"--before={day}T23:59:59Z",
+                      now["measured_sha"]).stdout.strip()
+            if not sha:
+                continue  # before the repository's first commit
+            if sha not in seen:
+                moved = subprocess.run(["git", "-C", str(root), "checkout", "-q", "--force", "--detach", sha],
+                                       capture_output=True, text=True)
+                if moved.returncode:
+                    sys.exit(f"growth: cannot check out {sha[:12]}: {moved.stderr.strip()}")
+                if not task:
+                    seen[sha] = count_lines(root, counter, paths)
+                else:  # a commit from before the task has no comparable count
+                    seen[sha] = mise_json(root, "loc", timeout) if "loc" in mise_tasks(root) else {}
+            lines = seen[sha]
+            if lines.get("code_lines") and "test_lines" in lines:  # none: the paths did not exist yet
+                counted[day] = {"day": day.isoformat(), "repo": data["repo"], "code_lines": lines["code_lines"],
+                                "test_lines": lines["test_lines"], "sha": sha[:12],
+                                "loc_tool": counter.label if counter else now["loc_tool"],
+                                **({"loc_paths": now["loc_paths"]} if now.get("loc_paths") else {})}
+    finally:
+        git("worktree", "remove", "--force", str(root))
+    if history:
+        data["code"] = [counted[day] for day in sorted(weekly & set(counted))]
+    text = f"Code on {data['branch']}, {now['day']}: {now['code_lines']:,} lines and {now['test_lines']:,} of tests."
+    for n, day in ago.items():
+        if day in counted:
+            before = counted[day]["code_lines"]
+            change = now["code_lines"] - before
+            text += f" {n} days before: {before:,} ({change:+,}, {100 * change / before:+.0f}%)."
+    return text
+
+
 def number(title):
     m = re.search(r"\(#(\d+)\)\s*$", title) or re.search(r"Merge pull request #(\d+)", title)
     return int(m.group(1)) if m else None
@@ -781,7 +861,8 @@ def signals(data, days=WINDOW):
 def summary(data):
     cols = [("commits", "Commits"), ("failed", "Failed"), ("runs", "Runs"), ("failure_pct", "Failed runs %"),
             ("wall_min_7d", "Wall (7d)"), ("wall_p95_7d", "P95 (7d)"),
-            ("wall_min", "Wall"), ("late_start_min", "Late start"), ("tests", "Tests"), ("test_ratio", "Test ratio"),
+            ("wall_min", "Wall"), ("late_start_min", "Late start"), ("tests", "Tests"), ("code_lines", "Code lines"),
+            ("test_lines", "Test lines"), ("test_ratio", "Test ratio"),
             ("coverage_pct", "Coverage %")]
     cols = [(k, t) for k, t in cols if any(k in d for d in data["days"])]
     fmt = lambda v: "" if v is None else f"{v:.1f}" if isinstance(v, float) else str(v)
@@ -816,6 +897,10 @@ REF = re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+")  # an issue or PR: #12 in the repo
 APPLIED = {"version": 1, "schema": {"type": "object", "required": ["status", "ref", "url"],
            "properties": {"status": {"type": "string", "enum": ["implemented", "planned"]}, "ref": TEXT, "url": TEXT,
                           "day": DAY}}}
+
+CODE = {"version": 1, "schema": {"type": "object", "required": ["day", "repo", "code_lines", "test_lines"],
+        "properties": {"day": DAY, "repo": TEXT, "code_lines": COUNT, "test_lines": COUNT, "sha": TEXT,
+                       "loc_tool": TEXT, "loc_paths": TEXT}}}
 
 
 def schema(data):
@@ -883,14 +968,16 @@ def action_rows(data, actions):
 
 
 def records(data, incidents=(), actions=None, applied=()):
-    """One update_data batch: the repository's days, keyed by day so a refresh replaces them, any incidents, and
-    with `actions` the current top actions, which replace the ones before. `applied` marks of kept actions are
+    """One update_data batch: the repository's days, keyed by day so a refresh replaces them, its lines of
+    code once measured, any incidents, and with `actions` the current top actions, which replace the ones before. `applied` marks of kept actions are
     written, so one this run found (an open pull request or issue already on the action) is stored with the rest,
     and marks of actions no longer kept are deleted."""
     if any(i.get("repo") not in (None, data["repo"]) for i in incidents):
         sys.exit(f"incidents: every incident must be for {data['repo']}, the repository of this document")
     batch = [{"collection": "days", "schema": schema(data),
               "upsert": [{"id": d["day"], "value": d} for d in data["days"]]}]
+    if code := code_rows(data):
+        batch.append({"collection": "code", "schema": CODE, "upsert": [{"id": c["day"], "value": c} for c in code]})
     if incidents:
         batch.append({"collection": "incidents", "schema": INCIDENTS, "upsert": incident_rows(incidents)})
     if actions is not None:
@@ -912,10 +999,11 @@ def chart(mapping):
 def charts(data):
     """The charts, bound to the document's days: total wall time (the 7-day median and P95), the share of run
     attempts that failed (per day and over 7 days), tests, and, once
-    measured, the test-to-code ratio and coverage. Per-job times stay in the data, to explain steps, not drawn."""
+    measured, lines of code, the test-to-code ratio and coverage. Lines of code read the `code` collection, whose
+    history reaches back before the first day; the rest read `days`. Per-job times stay in the data, to explain steps, not drawn."""
     x = {"field": "day", "type": "date", "label": "Day"}
-    line = lambda title, y: chart({"version": 1, "type": "line", "collection": "days", "title": title, "x": x,
-                                   "missing": "connect", "y": y})
+    line = lambda title, y, collection="days": chart({"version": 1, "type": "line", "collection": collection,
+                                                      "title": title, "x": x, "missing": "connect", "y": y})
     blocks = [line(f"Wall time on {data['branch']}",
                    [{"field": "wall_min_7d", "label": "7-day median", "unit": "min"},
                     {"field": "wall_p95_7d", "label": "7-day P95", "unit": "min"}])]
@@ -924,6 +1012,10 @@ def charts(data):
                            [{"field": "failure_pct", "label": "Per day", "unit": "%"},
                             {"field": "failure_pct_7d", "label": "7 days", "unit": "%"}]))
     blocks.append(line("Tests", [{"field": "tests", "label": "Tests"}]))
+    if code_rows(data):
+        # A range is the least the axis covers, so this one starts it at zero: growth shows at its true size.
+        blocks.append(line("Lines of code", [{"field": "code_lines", "label": "Code", "range": [0, 1]},
+                                             {"field": "test_lines", "label": "Tests", "range": [0, 1]}], "code"))
     if any("test_ratio" in d for d in data["days"]):
         blocks.append(line("Test to code ratio", [{"field": "test_ratio", "label": "Test lines per code line"}]))
     if any("coverage_pct" in d for d in data["days"]):
@@ -1074,7 +1166,8 @@ def create_document(data, incidents=(), actions=(), button=True):
             {"text": "one point per day, over green commits, in minutes. Wall time is the total over the last 7 days: the "
              "median, and the P95 that shows the slow tail. Lower is better. Failed runs is the share of run attempts, "
              "re-runs included, that ended red; cancelled runs are left out. "
-             "Runner queueing before the first job is left out. Data from GitHub Actions, refreshed by the ",
+             "Runner queueing before the first job is left out. Lines of code leave out blank lines, comments, prose and "
+             "data files; points from before the first report are counted from git, one a week. Data from GitHub Actions, refreshed by the ",
              "marks": {}},
             {"text": "ci-health skill", "marks": {"link": SKILL_URL}},
             {"text": ".", "marks": {}}]},
@@ -1089,8 +1182,8 @@ def create_document(data, incidents=(), actions=(), button=True):
     ]
     return {"title": "CI Health Report",
             "description": f"How long CI takes on {data['branch']} in {repo}: daily GitHub Actions wall time, its "
-                           "slow tail, test counts, the incidents that made CI slower or faster, and the top "
-                           "actions to cut the wait. Data in days, incidents and actions, refreshed by ci-health.",
+                           "slow tail, test counts, lines of code over time, the incidents that made CI slower or "
+                           "faster, and the top actions. Data in days, code, incidents, actions; by ci-health.",
             "blocks": blocks}
 
 
@@ -1203,6 +1296,13 @@ def main():
     m.add_argument("--every-day", action="store_true", help="lines on every day, for a backfill; coverage stays last-day")
     m.add_argument("--path", action="append", default=[],
                    help="a git pathspec of main source to count, ':!dir' to leave one out (repeatable; default all)")
+    w = commands.add_parser("growth", help="lines of code against 30 and 90 days before, after measure")
+    w.add_argument("data")
+    w.add_argument("--checkout", required=True, help="a local clone of the repository, with its history")
+    w.add_argument("--history", action="store_true",
+                   help="also count a point a week back in git, for a document without lines of code; kept in place")
+    w.add_argument("--since", type=dt.date.fromisoformat, help="first UTC day of --history (default a year back)")
+    w.add_argument("--timeout", type=int, default=1800, help="seconds each mise task may take")
     r = commands.add_parser("records")
     r.add_argument("data")
     r.add_argument("incidents", nargs="?")
@@ -1265,6 +1365,18 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
         Path(args.data).write_text(json.dumps(out, indent=1))
+        return
+    elif args.command == "growth":
+        if args.since and not args.history:
+            sys.exit("growth: --since goes with --history")
+        data = load(args.data)
+        try:
+            text = growth(data, args.checkout, args.history, args.since, args.timeout)
+        except RuntimeError as e:
+            sys.exit(str(e))
+        if args.history:
+            Path(args.data).write_text(json.dumps(data, indent=1))
+        print(text)
         return
     elif args.command == "signals":
         out = signals(load(args.data), args.days)
